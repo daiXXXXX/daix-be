@@ -1,15 +1,19 @@
 package main
 
 import (
+	"database/sql"
+
 	"daix-be/service"
 
 	"github.com/gin-gonic/gin"
 	"go.temporal.io/sdk/client"
 )
 
-func newRouter(temporalClient client.Client) *gin.Engine {
+func newRouter(temporalClient client.Client, db *sql.DB) *gin.Engine {
 	router := gin.Default()
-	router.GET("/health", service.Health)
+	healthRoutes := router.Group("/health")
+	healthRoutes.GET("", service.Health)
+	healthRoutes.GET("/mysql", service.MySQLHealth(db))
 
 	agent := service.NewAgentService(temporalClient)
 	agentRoutes := router.Group("/agent")
