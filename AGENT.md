@@ -6,15 +6,15 @@
 
 | 位置 | 职责 |
 | --- | --- |
-| `main.go` | 程序入口，调用 `run()` 并报告启动错误。 |
-| `server.go` | 加载配置，初始化共享连接池和 Temporal 客户端，将依赖传给路由，管理资源关闭。 |
-| `route.go` | 按 `/health` 和 `/agent` 注册路由组。新增接口也在这里注册。 |
-| `service/` | 实现 HTTP 处理方法。`health.go` 负责健康检查，`agent.go` 负责启动和查询工作流。 |
-| `internal/database/mysql.go` | 读取 `MYSQL_DSN` 并配置 `database/sql` 连接池，首次访问数据库时建立连接。 |
+| `src/main.go` | 程序入口，调用 `run()` 并报告启动错误。 |
+| `src/server.go` | 加载配置，初始化共享连接池和 Temporal 客户端，将依赖传给路由，管理资源关闭。 |
+| `src/route.go` | 按 `/health` 和 `/agent` 注册路由组。新增接口也在这里注册。 |
+| `src/service/` | 实现 HTTP 处理方法。`health.go` 负责健康检查，`agent.go` 负责启动和查询工作流。 |
+| `src/database/mysql.go` | 读取 `MYSQL_DSN` 并配置 `database/sql` 连接池，首次访问数据库时建立连接。 |
 
 ## 本地运行
 
-在项目根目录执行 `go run .`，服务监听 `127.0.0.1:8080`。执行 `curl http://127.0.0.1:8080/health` 可检查服务是否启动。项目检查命令为 `go test ./...`。
+在项目根目录执行 `go run ./src`，服务监听 `127.0.0.1:8080`。执行 `curl http://127.0.0.1:8080/health` 可检查服务是否启动。项目检查命令为 `go test ./...`。
 
 - **MySQL**：需要连接数据库时，参考 `.env.example` 在根目录的 `.env` 中填写 `MYSQL_DSN`。进程中已有的环境变量优先。`.env` 已加入 Git 忽略规则。
 - **Temporal**：联调时，Go 后端和 Python Worker 使用同一服务地址 `localhost:7233` 和命名空间 `default`。Go 启动名为 `Agent_Workflow` 的工作流，Worker 需要注册该名称并监听任务队列 `daix-agent`。

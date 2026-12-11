@@ -3,7 +3,7 @@ package main
 import (
 	"database/sql"
 
-	"daix-be/service"
+	"daix-be/src/service"
 
 	"github.com/gin-gonic/gin"
 	"go.temporal.io/sdk/client"

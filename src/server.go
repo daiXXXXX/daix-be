@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 
-	"daix-be/internal/database"
+	"daix-be/src/database"
 
 	"github.com/joho/godotenv"
 	"go.temporal.io/sdk/client"
