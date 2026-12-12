@@ -20,5 +20,9 @@ func newRouter(temporalClient client.Client, db *sql.DB) *gin.Engine {
 	agentRoutes.POST("/runs", agent.StartRun)
 	agentRoutes.GET("/runs/:workflowID", agent.GetRun)
 
+	// 供 worker 消费
+	internalAgent := router.Group("/internal/agent")
+	internalAgent.POST("/runs/:runID/chunks", service.ReceiveChunk)
+
 	return router
 }
