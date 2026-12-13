@@ -2,6 +2,10 @@
 
 `daix-be` 是一个 Go 1.24.6 + Gin 后端。它提供 HTTP 接口，通过 Temporal 向 `daix-code-agent` 的 Python Worker 提交 Agent 任务，并按 Workflow ID 查询执行结果。MySQL 是可选依赖，目前用于连通性检查。
 
+## 代码规范
+
+所有代码注释都必须使用中文。
+
 ## 代码组织
 
 | 位置 | 职责 |
@@ -25,5 +29,17 @@
 | --- | --- |
 | `GET /health` | 检查 Go 服务，返回 200 和 `{"status":"ok"}`。 |
 | `GET /health/mysql` | 检查数据库连接。成功返回 200，未配置或连接失败返回 503。 |
-| `POST /agent/runs` | 接收 `{"prompt":"你好"}`，成功提交后返回 202，响应包含 `workflow_id`、`run_id` 和 `status`。 |
+| `POST /agent/runs` | 接收 `{"prompt":"你好"}`，成功提交后返回 202，续聊时在请求中回传 `session_id`。响应包含 `session_id`、`workflow_id`、`run_id` 和 `status`。 |
 | `GET /agent/runs/:workflowID` | 使用提交时返回的 `workflow_id` 查询状态，工作流成功完成后响应包含 `result`。 |
+
+## Agent 连续对话
+
+`POST /agent/runs` 的请求字段 `session_id` 是可选的。每次省略它，Go 服务都会创建新会话，生成并返回 `session_id`。
+
+1. **开始新对话**：发送 `{"prompt":"项目代号是青竹"}`。响应包含 `session_id`、`workflow_id` 和 `run_id`。调用方保存 `session_id` 供后续对话使用。
+2. **查询本轮结果**：用本轮响应中的 `workflow_id` 请求 `GET /agent/runs/{workflow_id}`。
+3. **继续同一段对话**：上一轮结束后，再次调用 `POST /agent/runs`，原样回传服务端生成的 ID，例如 `{"session_id":"<上次返回的 session_id>","prompt":"项目代号是什么？"}`。
+
+Go 在单进程内保存最近 5 轮成功的用户消息和最终回复，重启后会话失效。
+同一会话正在运行时返回 409，未知会话返回 404。
+Go 将历史消息通过可选的 `history` 数组传给 worker，worker 按历史消息、当前 prompt 的顺序调用模型。

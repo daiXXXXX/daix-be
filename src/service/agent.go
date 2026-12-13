@@ -6,7 +6,9 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,11 +17,28 @@ import (
 	"go.temporal.io/sdk/client"
 )
 
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type agentSession struct {
+	// 互斥锁
+	mu       sync.Mutex
+	// 当前 session 的历史消息
+	history  []chatMessage
+	// 上一轮 run
+	previous client.WorkflowRun
+	prompt   string
+}
+
 type agentRequest struct {
-	Prompt string `json:"prompt" binding:"required"`
+	SessionID string `json:"session_id"`
+	Prompt    string `json:"prompt" binding:"required"`
 }
 
 type agentRunResponse struct {
+	SessionID  string  `json:"session_id,omitempty"`
 	WorkflowID string  `json:"workflow_id"`
 	RunID      string  `json:"run_id"`
 	Status     string  `json:"status"`
@@ -27,6 +46,7 @@ type agentRunResponse struct {
 }
 
 type AgentService struct {
+	sessions       sync.Map // session ID -> *agentSession
 	temporalClient client.Client
 }
 
@@ -48,17 +68,75 @@ func (s *AgentService) StartRun(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 
+	sessionID := request.SessionID
+	session := &agentSession{}
+	if sessionID == "" {
+		sessionID = rand.Text()
+	} else {
+		stored, ok := s.sessions.Load(sessionID)
+		if !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "agent session not found"})
+			return
+		}
+		session = stored.(*agentSession)
+	}
+	if !session.mu.TryLock() {
+		c.JSON(http.StatusConflict, gin.H{"error": "agent session is busy"})
+		return
+	}
+	defer session.mu.Unlock()
+
+	if prev := session.previous; prev != nil {
+		// 取上一轮 run ，未完成就不推进这一轮了
+		desc, err := s.temporalClient.DescribeWorkflow(ctx, prev.GetID(), prev.GetRunID())
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "unable to query previous run"})
+			return
+		}
+		switch desc.Status {
+		case enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED:
+			var reply struct {
+				Result string `json:"result"`
+			}
+			if err := prev.Get(ctx, &reply); err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "unable to read previous result"})
+				return
+			}
+			session.history = append(session.history, chatMessage{"user", session.prompt}, chatMessage{"assistant", reply.Result})
+			if len(session.history) > 10 {
+				session.history = slices.Clone(session.history[len(session.history)-10:])
+			}
+		case enumspb.WORKFLOW_EXECUTION_STATUS_FAILED, enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED,
+			enumspb.WORKFLOW_EXECUTION_STATUS_TERMINATED, enumspb.WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
+			// Failed turns do not become conversation history.
+		default:
+			c.JSON(http.StatusConflict, gin.H{"error": "agent session is busy"})
+			return
+		}
+		session.previous = nil
+	}
+	input := struct {
+		Prompt  string        `json:"prompt"`
+		History []chatMessage `json:"history,omitempty"`
+	}{request.Prompt, session.history}
 	run, err := s.temporalClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:        "agent-" + rand.Text(),
 		TaskQueue: "daix-agent",
-	}, "Agent_Workflow", request)
+	}, "Agent_Workflow", input)
 	if err != nil {
 		log.Printf("start agent workflow: %v", err)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "unable to start agent workflow"})
 		return
 	}
 
+	session.previous = run
+	session.prompt = request.Prompt
+	if request.SessionID == "" {
+		s.sessions.Store(sessionID, session)
+	}
+
 	c.JSON(http.StatusAccepted, agentRunResponse{
+		SessionID:  sessionID,
 		WorkflowID: run.GetID(),
 		RunID:      run.GetRunID(),
 		Status:     "running",
