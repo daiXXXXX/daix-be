@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 
+	"daix-be/src/auth"
 	"daix-be/src/database"
 
 	"github.com/joho/godotenv"
@@ -23,6 +24,14 @@ func run() error {
 		defer db.Close()
 	}
 
+	var tokens *auth.Tokens
+	if secret := os.Getenv("JWT_SECRET"); secret != "" {
+		tokens, err = auth.NewTokens(secret)
+		if err != nil {
+			return err
+		}
+	}
+
 	temporalClient, err := client.NewLazyClient(client.Options{
 		HostPort:  "localhost:7233",
 		Namespace: "default",
@@ -32,5 +41,5 @@ func run() error {
 	}
 	defer temporalClient.Close()
 
-	return newRouter(temporalClient, db).Run("127.0.0.1:8080")
+	return newRouter(temporalClient, db, tokens).Run("127.0.0.1:8080")
 }

@@ -2,18 +2,34 @@ package main
 
 import (
 	"database/sql"
+	"net/http"
 
+	"daix-be/src/auth"
+	"daix-be/src/middleware"
+	"daix-be/src/repository"
 	"daix-be/src/service"
 
 	"github.com/gin-gonic/gin"
 	"go.temporal.io/sdk/client"
 )
 
-func newRouter(temporalClient client.Client, db *sql.DB) *gin.Engine {
+func newRouter(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Engine {
 	router := gin.Default()
 	healthRoutes := router.Group("/health")
 	healthRoutes.GET("", service.Health)
 	healthRoutes.GET("/mysql", service.MySQLHealth(db))
+
+	accounts := router.Group("", func(c *gin.Context) {
+		if db == nil || tokens == nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "authentication not configured"})
+		}
+	})
+	users := service.UserService{Users: repository.UserRepository{DB: db}, Tokens: tokens}
+	authRoutes := accounts.Group("/auth")
+	authRoutes.POST("/register", users.Register)
+	authRoutes.POST("/login", users.Login)
+	userRoutes := accounts.Group("/user", middleware.RequireLogin(tokens))
+	userRoutes.GET("/me", users.Me)
 
 	agent := service.NewAgentService(temporalClient)
 	agentRoutes := router.Group("/agent")
