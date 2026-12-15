@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS `user` (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '用户 ID',
+    username VARCHAR(64) NOT NULL COMMENT '登录用户名',
+    password_hash VARCHAR(255) NOT NULL COMMENT 'bcrypt 密码哈希',
+    nickname VARCHAR(64) NULL COMMENT '昵称',
+    avatar_url VARCHAR(512) NULL COMMENT '头像地址',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '注册时间',
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '修改时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_user_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
