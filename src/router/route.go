@@ -43,10 +43,11 @@ func New(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Eng
 	agentRoutes := router.Group("/agent")
 	agentRoutes.POST("/runs", agent.StartRun)
 	agentRoutes.GET("/runs/:workflowID", agent.GetRun)
+	agentRoutes.GET("/streams/:runID", agent.StreamRun)
 
-	// 供 worker 消费
+	// 接收 Worker 的流式回调。
 	internalAgent := router.Group("/internal/agent")
-	internalAgent.POST("/runs/:runID/chunks", service.ReceiveChunk)
+	internalAgent.POST("/runs/:runID/chunks", agent.ReceiveChunk)
 
 	return router
 }

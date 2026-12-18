@@ -47,6 +47,8 @@ type agentRunResponse struct {
 
 type AgentService struct {
 	sessions       sync.Map // session ID -> *agentSession
+	streams        sync.Map // 运行 ID 对应的消息流
+	starting       sync.RWMutex
 	temporalClient client.Client
 }
 
@@ -108,7 +110,7 @@ func (s *AgentService) StartRun(c *gin.Context) {
 			}
 		case enumspb.WORKFLOW_EXECUTION_STATUS_FAILED, enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED,
 			enumspb.WORKFLOW_EXECUTION_STATUS_TERMINATED, enumspb.WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
-			// Failed turns do not become conversation history.
+			// 失败的轮次不进入对话历史。
 		default:
 			c.JSON(http.StatusConflict, gin.H{"error": "agent session is busy"})
 			return
@@ -119,10 +121,7 @@ func (s *AgentService) StartRun(c *gin.Context) {
 		Prompt  string        `json:"prompt"`
 		History []chatMessage `json:"history,omitempty"`
 	}{request.Prompt, session.history}
-	run, err := s.temporalClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-		ID:        "agent-" + rand.Text(),
-		TaskQueue: "daix-agent",
-	}, "Agent_Workflow", input)
+	run, err := s.startStreamingRun(ctx, input)
 	if err != nil {
 		log.Printf("start agent workflow: %v", err)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "unable to start agent workflow"})
