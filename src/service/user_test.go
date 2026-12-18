@@ -1,56 +1,21 @@
-package main
+package service_test
 
 import (
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
 	"daix-be/src/auth"
-	"daix-be/src/database"
+	"daix-be/src/router"
 
-	"github.com/joho/godotenv"
 	"golang.org/x/crypto/bcrypt"
 )
 
-func TestAuthNotConfigured(t *testing.T) {
-	router := newRouter(nil, nil, nil)
-	for path, want := range map[string]int{"/health": 200, "/user/me": 503} {
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
-		if w.Code != want {
-			t.Errorf("%s returned %d, want %d", path, w.Code, want)
-		}
-	}
-}
-
-func testMySQL(t *testing.T) *sql.DB {
-	t.Helper()
-	if os.Getenv("TEST_AUTH_MYSQL") != "1" {
-		t.Skip("设置 TEST_AUTH_MYSQL=1 后运行本机 MySQL 集成测试")
-	}
-	env, err := godotenv.Read("../.env")
-	if err != nil {
-		t.Fatal("无法读取项目 .env")
-	}
-	db, err := database.OpenMySQL(env["MYSQL_DSN"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	// 在同一连接内用临时表遮蔽业务表，断开连接后由 MySQL 自动清理。
-	db.SetMaxOpenConns(1)
-	db.SetConnMaxLifetime(0)
-	return db
-}
-
 func TestAuthMySQL(t *testing.T) {
 	db := testMySQL(t)
-	ddl, err := os.ReadFile("database/sql/002_create_user.sql")
+	ddl, err := os.ReadFile("../database/sql/002_create_user.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +31,7 @@ func TestAuthMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := testRequest(t, newRouter(nil, db, tokens))
+	request := testRequest(t, router.New(nil, db, tokens))
 
 	const credentials = `{"username":"Alice","password":"test-secret"}`
 	request("POST", "/auth/register", `{"username":"Alice","password":"short"}`, "", 400)
@@ -98,25 +63,5 @@ func TestAuthMySQL(t *testing.T) {
 	}
 	if profile.ID == 0 || profile.Username != "Alice" {
 		t.Fatal("unexpected user profile")
-	}
-}
-
-func testRequest(t *testing.T, router http.Handler) func(string, string, string, string, int) []byte {
-	return func(method, path, body, bearer string, want int) []byte {
-		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		if bearer != "" {
-			req.Header.Set("Authorization", "Bearer "+bearer)
-		}
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-		if w.Code != want {
-			t.Fatalf("%s returned %d, want %d", path, w.Code, want)
-		}
-		if strings.Contains(w.Body.String(), "password_hash") || strings.Contains(w.Body.String(), "test-secret") {
-			t.Fatal("credentials exposed in response")
-		}
-		return w.Body.Bytes()
 	}
 }

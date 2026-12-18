@@ -6,6 +6,7 @@ import (
 
 	"daix-be/src/auth"
 	"daix-be/src/database"
+	"daix-be/src/router"
 
 	"github.com/joho/godotenv"
 	"go.temporal.io/sdk/client"
@@ -41,5 +42,5 @@ func run() error {
 	}
 	defer temporalClient.Close()
 
-	return newRouter(temporalClient, db, tokens).Run("127.0.0.1:8080")
+	return router.New(temporalClient, db, tokens).Run("127.0.0.1:8080")
 }

@@ -5,6 +5,7 @@
 ## 代码规范
 
 所有代码注释都必须使用中文。
+测试文件与对应实现放在同一目录，按 `文件名_test.go` 命名。包内共用的测试辅助函数放在该目录的 `helpers_test.go`。
 
 ## 代码组织
 
@@ -12,7 +13,7 @@
 | --- | --- |
 | `src/main.go` | 程序入口，调用 `run()` 并报告启动错误。 |
 | `src/server.go` | 加载配置，初始化共享连接池和 Temporal 客户端，将依赖传给路由，管理资源关闭。 |
-| `src/route.go` | 集中注册路由组及中间件。 |
+| `src/router/route.go` | 集中注册路由组及中间件。 |
 | `src/repository/` | 封装用户和项目数据的读写，按当前用户的 ID 限定项目访问范围。 |
 | `src/auth/`、`src/middleware/` | 签发和校验 JWT，向 Gin 上下文注入用户 ID。 |
 | `src/service/` | 实现 HTTP 处理方法。`health.go` 负责健康检查，`agent.go` 负责启动和查询工作流。 |

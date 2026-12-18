@@ -1,4 +1,4 @@
-package main
+package router
 
 import (
 	"database/sql"
@@ -13,7 +13,7 @@ import (
 	"go.temporal.io/sdk/client"
 )
 
-func newRouter(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Engine {
+func New(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Engine {
 	router := gin.Default()
 	healthRoutes := router.Group("/health")
 	healthRoutes.GET("", service.Health)

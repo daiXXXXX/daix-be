@@ -1,7 +1,6 @@
-package main
+package service_test
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"strconv"
@@ -9,24 +8,8 @@ import (
 
 	"daix-be/src/auth"
 	"daix-be/src/repository"
-
-	"github.com/gin-gonic/gin"
+	"daix-be/src/router"
 )
-
-func TestPanicLogging(t *testing.T) {
-	var logs bytes.Buffer
-	previous := gin.DefaultErrorWriter
-	gin.DefaultErrorWriter = &logs
-	t.Cleanup(func() { gin.DefaultErrorWriter = previous })
-	router := newRouter(nil, nil, nil)
-	router.GET("/test-panic", func(c *gin.Context) { panic("test panic") })
-	request := testRequest(t, router)
-	request("GET", "/test-panic", "", "", 500)
-	if !bytes.Contains(logs.Bytes(), []byte("test panic")) || !bytes.Contains(logs.Bytes(), []byte("project_test.go")) {
-		t.Fatal("missing panic or stack trace")
-	}
-	request("GET", "/health", "", "", 200)
-}
 
 func TestProjectMySQL(t *testing.T) {
 	db := testMySQL(t)
@@ -49,7 +32,7 @@ func TestProjectMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := testRequest(t, newRouter(nil, db, tokens))
+	request := testRequest(t, router.New(nil, db, tokens))
 	const body = `{"name":"  测试项目  ","repo_url":"https://github.com/Ybqac/agent-forge","owner_id":102}`
 	request("GET", "/projects", "", "", 401)
 	request("POST", "/projects", body, "invalid", 401)
