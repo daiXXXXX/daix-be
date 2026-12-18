@@ -13,7 +13,7 @@
 | `src/main.go` | 程序入口，调用 `run()` 并报告启动错误。 |
 | `src/server.go` | 加载配置，初始化共享连接池和 Temporal 客户端，将依赖传给路由，管理资源关闭。 |
 | `src/route.go` | 集中注册路由组及中间件。 |
-| `src/repository/` | 封装用户数据的读写。 |
+| `src/repository/` | 封装用户和项目数据的读写，按当前用户的 ID 限定项目访问范围。 |
 | `src/auth/`、`src/middleware/` | 签发和校验 JWT，向 Gin 上下文注入用户 ID。 |
 | `src/service/` | 实现 HTTP 处理方法。`health.go` 负责健康检查，`agent.go` 负责启动和查询工作流。 |
 | `src/database/mysql.go` | 读取 `MYSQL_DSN` 并配置 `database/sql` 连接池，首次访问数据库时建立连接。 |
@@ -32,6 +32,8 @@
 | `POST /auth/register` | 接收 `username` 和 `password`，创建用户。需要配置 `MYSQL_DSN` 和 `JWT_SECRET`。 |
 | `POST /auth/login` | 校验用户名和密码，返回有效期 24 小时的 JWT。 |
 | `GET /user/me` | 使用 `Authorization: Bearer <access_token>` 获取当前用户信息。 |
+| `GET /projects`、`POST /projects` | 获取当前用户的项目列表、创建项目。归属由 JWT 决定。 |
+| `GET /projects/:id`、`PUT /projects/:id`、`DELETE /projects/:id` | 查询、全量更新或删除当前用户的项目，跨用户访问返回 404。 |
 | `GET /health` | 检查 Go 服务，返回 200 和 `{"status":"ok"}`。 |
 | `GET /health/mysql` | 检查数据库连接。成功返回 200，未配置或连接失败返回 503。 |
 | `POST /agent/runs` | 接收 `{"prompt":"你好"}`，成功提交后返回 202，续聊时在请求中回传 `session_id`。响应包含 `session_id`、`workflow_id`、`run_id` 和 `status`。 |

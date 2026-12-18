@@ -22,6 +22,8 @@ func OpenMySQL(dsn string) (*sql.DB, error) {
 	if err != nil || cfg.DBName == "" {
 		return nil, errors.New("MYSQL_DSN must be a valid MySQL DSN with a database name")
 	}
+	// 项目时间字段统一按 time.Time 读取。
+	cfg.ParseTime = true
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, errors.New("invalid MySQL connection configuration")

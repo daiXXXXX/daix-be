@@ -21,7 +21,30 @@ curl http://127.0.0.1:8080/user/me -H 'Authorization: Bearer <access_token>'
 
 注册成功返回 201，重名返回 409。登录成功返回 `access_token`、`token_type` 和以秒为单位的 `expires_in`。令牌 24 小时后过期，重新登录即可获取新令牌。缺少数据库或密钥配置时，账号接口返回 503。
 
-执行 `go test ./...` 运行常规测试。执行 `TEST_AUTH_MYSQL=1 go test -count=1 ./...` 还会使用本机 `.env` 里的数据库连接，用临时表测试注册和登录，需要创建临时表的权限。
+执行 `go test ./...` 运行常规测试。执行 `TEST_AUTH_MYSQL=1 go test -count=1 ./...` 会使用本机 `.env` 的数据库连接，用临时表测试登录和项目隔离。需要已完成项目表迁移，并具备创建临时表的权限。
+
+## 项目管理
+
+新库按顺序执行 [001 项目表](src/database/sql/001_create_code_project.sql)、[002 用户表](src/database/sql/002_create_user.sql)、[003 项目归属](src/database/sql/003_add_code_project_owner.sql)。003 只执行一次。已有项目数据的旧库需先为每个项目指定有效用户，再启用非空约束和外键。
+
+以下接口都使用 `Authorization: Bearer <access_token>`。服务端从 JWT 确定项目归属，访问其他用户的项目和访问不存在的项目均返回 404。
+
+| 接口 | 成功响应 |
+| --- | --- |
+| `POST /projects` | 201，返回新项目 |
+| `GET /projects` | 200，按 ID 降序返回当前用户的项目数组 |
+| `GET /projects/:id` | 200，返回项目详情 |
+| `PUT /projects/:id` | 200，返回替换后的项目 |
+| `DELETE /projects/:id` | 204，删除项目记录 |
+
+创建和更新都需要 `name`，长度为 1 到 128 个字符。PUT 全量替换可编辑字段，省略的 `description` 和 `repo_url` 会清空。
+
+```sh
+curl http://127.0.0.1:8080/projects \
+  -H 'Authorization: Bearer <access_token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"example","description":"示例项目","repo_url":"https://github.com/example/repo"}'
+```
 
 ## 本地连接 MySQL
 

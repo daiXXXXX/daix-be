@@ -31,6 +31,14 @@ func newRouter(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *g
 	userRoutes := accounts.Group("/user", middleware.RequireLogin(tokens))
 	userRoutes.GET("/me", users.Me)
 
+	projects := service.ProjectService{Projects: repository.ProjectRepository{DB: db}}
+	projectRoutes := accounts.Group("/projects", middleware.RequireLogin(tokens))
+	projectRoutes.POST("", projects.Create)
+	projectRoutes.GET("", projects.List)
+	projectRoutes.GET("/:id", projects.Get)
+	projectRoutes.PUT("/:id", projects.Update)
+	projectRoutes.DELETE("/:id", projects.Delete)
+
 	agent := service.NewAgentService(temporalClient)
 	agentRoutes := router.Group("/agent")
 	agentRoutes.POST("/runs", agent.StartRun)
