@@ -14,18 +14,42 @@ import (
 
 // 每个订阅者用独立游标读取只追加的分片，慢连接不会阻塞 Worker 回调。
 type runStream struct {
-	mu       sync.Mutex
-	changed  chan struct{}
-	chunks   []agentChunk
-	bytes    int
-	finished bool
-	result   *string
+	mu         sync.Mutex
+	changed    chan struct{}
+	registered bool
+	chunks     []agentChunk
+	bytes      int
+	finished   bool
+	result     *string
+}
+
+// 返回持有锁的消息流，调用方负责解锁。回调和启动流程可以按任意顺序到达。
+func (s *AgentService) lockStream(id string) *runStream {
+	for {
+		value, ok := s.streams.Load(id)
+		if !ok {
+			value, _ = s.streams.LoadOrStore(id, &runStream{changed: make(chan struct{})})
+		}
+		stream := value.(*runStream)
+		stream.mu.Lock()
+		// 等锁期间孤立流可能已被回收，不能继续往旧对象写入。
+		if current, _ := s.streams.Load(id); current == stream {
+			return stream
+		}
+		stream.mu.Unlock()
+	}
+}
+
+// 即使清理过期 stream
+func (s *AgentService) expireOrphan(id string, stream *runStream) {
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	if !stream.registered {
+		s.streams.CompareAndDelete(id, stream)
+	}
 }
 
 func (s *AgentService) startStreamingRun(ctx context.Context, input any) (client.WorkflowRun, error) {
-	// 允许并发启动，仅未命中运行 ID 的回调需要等待注册完成。
-	s.starting.RLock()
-	defer s.starting.RUnlock()
 	run, err := s.temporalClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
 		ID:        "agent-" + rand.Text(),
 		TaskQueue: "daix-agent",
@@ -34,8 +58,9 @@ func (s *AgentService) startStreamingRun(ctx context.Context, input any) (client
 		return nil, err
 	}
 	id := run.GetRunID()
-	stream := &runStream{changed: make(chan struct{})}
-	s.streams.Store(id, stream)
+	stream := s.lockStream(id)
+	stream.registered = true
+	stream.mu.Unlock()
 	go func() {
 		// 独立于提交请求和浏览器连接，只等待一次 Temporal 最终结果。
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -57,7 +82,7 @@ func (s *AgentService) startStreamingRun(ctx context.Context, input any) (client
 		stream.mu.Unlock()
 
 		// 保留短时间供迟到的订阅和断线重连回放。
-		time.AfterFunc(2*time.Minute, func() { s.streams.Delete(id) })
+		time.AfterFunc(2*time.Minute, func() { s.streams.CompareAndDelete(id, stream) })
 	}()
 	return run, nil
 }
@@ -70,6 +95,13 @@ func (s *AgentService) StreamRun(c *gin.Context) {
 		return
 	}
 	stream := value.(*runStream)
+	stream.mu.Lock()
+	registered := stream.registered
+	stream.mu.Unlock()
+	if !registered {
+		c.JSON(http.StatusNotFound, gin.H{"error": "agent stream not found"})
+		return
+	}
 	c.Header("Content-Type", "text/event-stream; charset=utf-8")
 	c.Header("Cache-Control", "no-cache, no-transform")
 	c.Header("X-Accel-Buffering", "no")

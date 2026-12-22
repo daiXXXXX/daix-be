@@ -13,6 +13,12 @@ import (
 )
 
 func run() error {
+	// 不允许从本地文件补入回调密钥，缺失时仅禁用内部回调。
+	if _, ok := os.LookupEnv("AGENT_CALLBACK_TOKEN"); !ok {
+		if err := os.Setenv("AGENT_CALLBACK_TOKEN", ""); err != nil {
+			return err
+		}
+	}
 	if err := godotenv.Load(".env"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.New("cannot load .env: check file permissions and KEY=value syntax")
 	}

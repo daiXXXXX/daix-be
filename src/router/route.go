@@ -3,6 +3,7 @@ package router
 import (
 	"database/sql"
 	"net/http"
+	"os"
 
 	"daix-be/src/auth"
 	"daix-be/src/middleware"
@@ -46,7 +47,8 @@ func New(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Eng
 	agentRoutes.GET("/streams/:runID", agent.StreamRun)
 
 	// 接收 Worker 的流式回调。
-	internalAgent := router.Group("/internal/agent")
+	callbackToken, _ := os.LookupEnv("AGENT_CALLBACK_TOKEN")
+	internalAgent := router.Group("/internal/agent", middleware.RequireAgentCallback(callbackToken))
 	internalAgent.POST("/runs/:runID/chunks", agent.ReceiveChunk)
 
 	return router

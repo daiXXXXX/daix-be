@@ -3,11 +3,16 @@ package service_test
 import (
 	"bufio"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,20 +51,48 @@ func (r *testRun) Get(ctx context.Context, dest any) error {
 }
 
 func TestStreamRun(t *testing.T) {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENT_CALLBACK_TOKEN", hex.EncodeToString(key))
 	run := &testRun{finish: make(chan error, 1)}
 	defer close(run.finish)
 	handler := router.New(streamClient{run: run}, nil, nil)
 	call := testRequest(t, handler)
-	call("POST", "/agent/runs", `{"prompt":"你好"}`, "", 202)
 	const callback = "/internal/agent/runs/run-1/chunks"
 	const stream = "/agent/streams/run-1"
 	call("GET", "/agent/streams/unknown", "", "", 404)
-	call("POST", callback, `{"attempt":1,"seq":0,"text":"无效"}`, "", 400)
+	post := func(path, body, signedBody string, seconds int64, want int) {
+		t.Helper()
+		stamp := strconv.FormatInt(seconds, 10)
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte("POST\n" + path + "\n" + stamp + "\n" + signedBody))
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req.Header.Set("X-Agent-Timestamp", stamp)
+		req.Header.Set("X-Agent-Signature", hex.EncodeToString(mac.Sum(nil)))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("回调得到 %d，期望 %d", w.Code, want)
+		}
+	}
+	now := time.Now().Unix()
+	const invalid = `{"attempt":1,"seq":0,"text":"无效"}`
+	post(callback, invalid, invalid, now, 400)
 	const first = `{"attempt":1,"seq":1,"text":"你好\n"}`
 	const second = `{"attempt":1,"seq":2,"text":"世界"}`
 	const retry = `{"attempt":2,"seq":1,"text":"重试"}`
-	call("POST", callback, first, "", 204)
-	call("POST", "/internal/agent/runs/other/chunks", first, "", 404)
+	call("POST", callback, first, "", 401)
+	post(callback, second, first, now, 401)
+	post(callback, first, first, now-60, 401)
+	post(callback, first, first, now+60, 401)
+	post(callback, first, first, now, 204)
+	// 首块早于 Go 注册到达，注册前不允许订阅，注册后仍能回放。
+	call("GET", stream, "", "", 404)
+	call("POST", "/agent/runs", `{"prompt":"你好"}`, "", 202)
+	post("/internal/agent/runs/other/chunks", first, first, now, 204)
+	call("GET", "/agent/streams/other", "", "", 404)
 
 	server := httptest.NewServer(handler)
 	defer server.Close()
@@ -92,14 +125,14 @@ func TestStreamRun(t *testing.T) {
 		}
 	}
 	expect(event("chunk", first))
-	call("POST", callback, first, "", 204)
-	call("POST", callback, second, "", 204)
+	post(callback, first, first, now, 204)
+	post(callback, second, second, now, 204)
 	expect(event("chunk", second))
 	res.Body.Close()
 
 	// 断开连接不取消工作流。重新订阅后，旧尝试的迟到分片应被忽略。
-	call("POST", callback, retry, "", 204)
-	call("POST", callback, second, "", 204)
+	post(callback, retry, retry, now, 204)
+	post(callback, second, second, now, 204)
 	run.finish <- nil
 	reconnected := connect()
 	defer reconnected.Body.Close()
@@ -109,6 +142,12 @@ func TestStreamRun(t *testing.T) {
 	if err != nil || string(body) != want {
 		t.Fatalf("replay got %q (%v), want %q", body, err, want)
 	}
+}
+
+func TestCallbackNotConfigured(t *testing.T) {
+	t.Setenv("AGENT_CALLBACK_TOKEN", "")
+	call := testRequest(t, router.New(nil, nil, nil))
+	call("POST", "/internal/agent/runs/run-1/chunks", `{}`, "", 503)
 }
 
 func TestStreamRunFailure(t *testing.T) {

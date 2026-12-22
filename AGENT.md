@@ -25,6 +25,7 @@
 
 - **MySQL**：需要连接数据库时，参考 `.env.example` 在根目录的 `.env` 中填写 `MYSQL_DSN`。进程中已有的环境变量优先。`.env` 已加入 Git 忽略规则。
 - **Temporal**：联调时，Go 后端和 Python Worker 使用同一服务地址 `localhost:7233` 和命名空间 `default`。Go 启动名为 `Agent_Workflow` 的工作流，Worker 需要注册该名称并监听任务队列 `daix-agent`。
+- **Worker 回调**：Go 和 Worker 都要配置相同的独立环境变量 `AGENT_CALLBACK_TOKEN`（由启动环境注入同一份 32 字节随机密钥的 64 位十六进制串，不读取 .env，不复用 JWT 密钥）。仅内部回调使用此令牌，不传给前端。Go 缺少有效配置时回调返回 503，签名缺失、错误或过期时返回 401。
 
 ## HTTP 接口
 
@@ -39,7 +40,7 @@
 | `GET /health/mysql` | 检查数据库连接。成功返回 200，未配置或连接失败返回 503。 |
 | `POST /agent/runs` | 接收 `{"prompt":"你好"}`，成功提交后返回 202，续聊时在请求中回传 `session_id`。响应包含 `session_id`、`workflow_id`、`run_id` 和 `status`。 |
 | `GET /agent/streams/:runID` | 用提交时返回的 `run_id` 建立 SSE 连接，按序推送 `chunk`，最后发送 `done` 或 `failed` 并关闭连接。 |
-| `POST /internal/agent/runs/:runID/chunks` | Worker 按序回传 `attempt`、`seq` 和 `text`，成功返回 204。 |
+| `POST /internal/agent/runs/:runID/chunks` | Worker 对 POST 方法、路径、Unix 秒时间戳和原始请求体用换行分隔后计算 HMAC-SHA256，通过 `X-Agent-Timestamp` 和 `X-Agent-Signature` 发送。允许时钟偏差 10 秒，按 Run、尝试次数和序号去重。按序回传 `attempt`、`seq` 和 `text`，成功返回 204。 |
 | `GET /agent/runs/:workflowID` | 使用提交时返回的 `workflow_id` 查询状态，工作流成功完成后响应包含 `result`。 |
 
 ## Agent 连续对话
@@ -54,4 +55,4 @@ Go 在单进程内保存最近 5 轮成功的用户消息和最终回复，重�
 同一会话正在运行时返回 409，未知会话返回 404。
 Go 将历史消息通过可选的 `history` 数组传给 worker，worker 按历史消息、当前 prompt 的顺序调用模型。
 
-Worker 默认回调 `http://127.0.0.1:8080`，可通过 `GO_API_BASE_URL` 修改。启动、回调和 SSE 订阅需要命中同一个 Go 进程。流在内存中最多等待 10 分钟，结束后保留 2 分钟供重连。每轮最多缓存 4 MiB 文本和 65536 个分片，超限回调返回 413，最终结果仍由 Temporal 提供。未找到消息流时返回 404。
+Worker 默认回调 `http://127.0.0.1:8080`，可通过 `GO_API_BASE_URL` 修改，非本机地址要求 HTTPS。启动、回调和 SSE 订阅需要命中同一个 Go 进程。首块先到时按 Run ID 暂存，30 秒内未注册的流会回收。未注册或已过期的流订阅时返回 404。已注册的流最多等待 10 分钟，结束后保留 2 分钟供重连。每轮最多缓存 4 MiB 文本和 65536 个分片，超限回调返回 413，最终结果仍由 Temporal 提供。

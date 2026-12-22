@@ -48,7 +48,6 @@ type agentRunResponse struct {
 type AgentService struct {
 	sessions       sync.Map // session ID -> *agentSession
 	streams        sync.Map // 运行 ID 对应的消息流
-	starting       sync.RWMutex
 	temporalClient client.Client
 }
 
