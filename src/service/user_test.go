@@ -40,6 +40,12 @@ func TestAuthMySQL(t *testing.T) {
 	if _, err := conn.ExecContext(t.Context(), string(migration)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := conn.ExecContext(t.Context(), "CREATE TEMPORARY TABLE account_template LIKE credit_account"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(t.Context(), "CREATE TEMPORARY TABLE credit_account LIKE account_template"); err != nil {
+		t.Fatal(err)
+	}
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -86,5 +92,8 @@ func TestAuthMySQL(t *testing.T) {
 	}
 	if profile.ID == 0 || profile.Username != "Alice" || profile.Role != "user" {
 		t.Fatal("unexpected user profile")
+	}
+	if got := string(request("GET", "/credits/balance", "", login.Token, 200)); got != `{"balance":0}` {
+		t.Fatalf("unexpected initial balance: %s", got)
 	}
 }

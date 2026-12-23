@@ -28,7 +28,13 @@ type UserRepository struct {
 }
 
 func (r UserRepository) Create(ctx context.Context, username string, hash []byte) (User, error) {
-	result, err := r.DB.ExecContext(ctx, "INSERT INTO `user` (username, password_hash, `role`) VALUES (?, ?, ?)", username, hash, RoleUser)
+	tx, err := r.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, "INSERT INTO `user` (username, password_hash, `role`) VALUES (?, ?, ?)", username, hash, RoleUser)
 	if err != nil {
 		var mysqlErr *mysql.MySQLError
 		if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
@@ -37,7 +43,13 @@ func (r UserRepository) Create(ctx context.Context, username string, hash []byte
 		return User{}, err
 	}
 	id, err := result.LastInsertId()
-	return User{ID: uint64(id), Username: username, Role: RoleUser}, err
+	if err != nil {
+		return User{}, err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO credit_account (user_id) VALUES (?)", id); err != nil {
+		return User{}, err
+	}
+	return User{ID: uint64(id), Username: username, Role: RoleUser}, tx.Commit()
 }
 
 func (r UserRepository) Credentials(ctx context.Context, username string) (uint64, []byte, error) {
