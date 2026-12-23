@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"daix-be/src/auth"
+	"daix-be/src/repository"
 	"daix-be/src/router"
 
 	"golang.org/x/crypto/bcrypt"
@@ -24,7 +25,22 @@ func TestAuthMySQL(t *testing.T) {
 	if !ok {
 		t.Fatal("无法从建表脚本提取用户表定义")
 	}
-	if _, err := db.Exec("CREATE TEMPORARY TABLE `user`" + definition); err != nil {
+	migration, err := os.ReadFile("../database/sql/004_add_user_role.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 固定连接，确保迁移只作用于这次测试的临时表。
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(t.Context(), "CREATE TEMPORARY TABLE `user`"+definition); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(t.Context(), string(migration)); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
 	tokens, err := auth.NewTokens(rand.Text() + rand.Text())
@@ -35,7 +51,13 @@ func TestAuthMySQL(t *testing.T) {
 
 	const credentials = `{"username":"Alice","password":"test-secret"}`
 	request("POST", "/auth/register", `{"username":"Alice","password":"short"}`, "", 400)
-	request("POST", "/auth/register", credentials, "", 201)
+	var registered repository.User
+	if err := json.Unmarshal(request("POST", "/auth/register", `{"username":"Alice","password":"test-secret","role":"admin"}`, "", 201), &registered); err != nil {
+		t.Fatal(err)
+	}
+	if registered.Role != "user" {
+		t.Fatal("registration must assign the user role")
+	}
 	request("POST", "/auth/register", strings.ToLower(credentials), "", 409)
 	var hash []byte
 	if err := db.QueryRow("SELECT password_hash FROM `user` WHERE username = ?", "Alice").Scan(&hash); err != nil {
@@ -57,11 +79,12 @@ func TestAuthMySQL(t *testing.T) {
 	var profile struct {
 		ID       uint64
 		Username string
+		Role     string
 	}
 	if err := json.Unmarshal(request("GET", "/user/me", "", login.Token, 200), &profile); err != nil {
 		t.Fatal(err)
 	}
-	if profile.ID == 0 || profile.Username != "Alice" {
+	if profile.ID == 0 || profile.Username != "Alice" || profile.Role != "user" {
 		t.Fatal("unexpected user profile")
 	}
 }

@@ -2,7 +2,7 @@
 
 ## 注册和登录
 
-在目标 MySQL 库执行一次 [用户表脚本](src/database/sql/002_create_user.sql)。配置根目录的 `MYSQL_DSN` 和 `JWT_SECRET`，然后执行 `go run ./src`。首次配置时用 `openssl rand -hex 32` 生成密钥，保存到本机 `.env` 的 `JWT_SECRET`。更换密钥会使旧令牌失效。
+在目标 MySQL 库依次执行 [002 用户表](src/database/sql/002_create_user.sql) 和 [004 用户角色](src/database/sql/004_add_user_role.sql)。已有用户表只需执行一次 004。配置根目录的 `MYSQL_DSN` 和 `JWT_SECRET`，然后执行 `go run ./src`。首次配置时用 `openssl rand -hex 32` 生成密钥，保存到本机 `.env` 的 `JWT_SECRET`。更换密钥会使旧令牌失效。
 
 用户名长度为 1 到 64 个字符，忽略首尾空格和大小写。密码至少 8 个字符，最多 72 字节，服务端使用 bcrypt 存储哈希。
 
@@ -21,11 +21,13 @@ curl http://127.0.0.1:8080/user/me -H 'Authorization: Bearer <access_token>'
 
 注册成功返回 201，重名返回 409。登录成功返回 `access_token`、`token_type` 和以秒为单位的 `expires_in`。令牌 24 小时后过期，重新登录即可获取新令牌。缺少数据库或密钥配置时，账号接口返回 503。
 
-执行 `go test ./...` 运行常规测试。执行 `TEST_AUTH_MYSQL=1 go test -count=1 ./...` 会使用本机 `.env` 的数据库连接，用临时表测试登录和项目隔离。需要已完成项目表迁移，并具备创建临时表的权限。
+注册和 `GET /user/me` 返回用户的 `role`。注册固定为 `user`，初始管理员需核对账号后按用户 ID 单独设为 `admin`。管理员路由依次使用 `RequireLogin` 和 `RequireAdmin`，后者每次从数据库读取当前角色，角色变更在下次请求生效。
+
+执行 `go test ./...` 运行常规测试。执行 `TEST_AUTH_MYSQL=1 go test -count=1 ./...` 会使用本机 `.env` 的数据库连接，用临时表测试角色迁移、登录和项目隔离。需要已完成项目表迁移，并具备创建临时表的权限。
 
 ## 项目管理
 
-新库按顺序执行 [001 项目表](src/database/sql/001_create_code_project.sql)、[002 用户表](src/database/sql/002_create_user.sql)、[003 项目归属](src/database/sql/003_add_code_project_owner.sql)。003 只执行一次。已有项目数据的旧库需先为每个项目指定有效用户，再启用非空约束和外键。
+新库按顺序执行 [001 项目表](src/database/sql/001_create_code_project.sql)、[002 用户表](src/database/sql/002_create_user.sql)、[003 项目归属](src/database/sql/003_add_code_project_owner.sql)、[004 用户角色](src/database/sql/004_add_user_role.sql)。003 和 004 各执行一次。已有项目数据的旧库需先为每个项目指定有效用户，再启用非空约束和外键。
 
 以下接口都使用 `Authorization: Bearer <access_token>`。服务端从 JWT 确定项目归属，访问其他用户的项目和访问不存在的项目均返回 404。
 

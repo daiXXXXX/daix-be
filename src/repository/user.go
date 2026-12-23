@@ -10,9 +10,15 @@ import (
 
 var ErrUsernameTaken = errors.New("username already exists")
 
+const (
+	RoleUser  = "user"
+	RoleAdmin = "admin"
+)
+
 type User struct {
 	ID        uint64  `json:"id"`
 	Username  string  `json:"username"`
+	Role      string  `json:"role"`
 	Nickname  *string `json:"nickname"`
 	AvatarURL *string `json:"avatar_url"`
 }
@@ -22,7 +28,7 @@ type UserRepository struct {
 }
 
 func (r UserRepository) Create(ctx context.Context, username string, hash []byte) (User, error) {
-	result, err := r.DB.ExecContext(ctx, "INSERT INTO `user` (username, password_hash) VALUES (?, ?)", username, hash)
+	result, err := r.DB.ExecContext(ctx, "INSERT INTO `user` (username, password_hash, `role`) VALUES (?, ?, ?)", username, hash, RoleUser)
 	if err != nil {
 		var mysqlErr *mysql.MySQLError
 		if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
@@ -31,7 +37,7 @@ func (r UserRepository) Create(ctx context.Context, username string, hash []byte
 		return User{}, err
 	}
 	id, err := result.LastInsertId()
-	return User{ID: uint64(id), Username: username}, err
+	return User{ID: uint64(id), Username: username, Role: RoleUser}, err
 }
 
 func (r UserRepository) Credentials(ctx context.Context, username string) (uint64, []byte, error) {
@@ -43,7 +49,7 @@ func (r UserRepository) Credentials(ctx context.Context, username string) (uint6
 
 func (r UserRepository) ByID(ctx context.Context, id uint64) (User, error) {
 	var user User
-	err := r.DB.QueryRowContext(ctx, "SELECT id, username, nickname, avatar_url FROM `user` WHERE id = ?", id).
-		Scan(&user.ID, &user.Username, &user.Nickname, &user.AvatarURL)
+	err := r.DB.QueryRowContext(ctx, "SELECT id, username, `role`, nickname, avatar_url FROM `user` WHERE id = ?", id).
+		Scan(&user.ID, &user.Username, &user.Role, &user.Nickname, &user.AvatarURL)
 	return user, err
 }
