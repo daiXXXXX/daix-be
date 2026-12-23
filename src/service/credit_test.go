@@ -3,12 +3,97 @@ package service_test
 import (
 	"crypto/rand"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"daix-be/src/auth"
 	"daix-be/src/repository"
 	"daix-be/src/router"
 )
+
+func TestGrantMySQL(t *testing.T) {
+	db := testMySQL(t)
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		"CREATE TEMPORARY TABLE user_template LIKE `user`",
+		"CREATE TEMPORARY TABLE `user` LIKE user_template",
+		"CREATE TEMPORARY TABLE account_template LIKE credit_account",
+		"CREATE TEMPORARY TABLE credit_account LIKE account_template",
+		"CREATE TEMPORARY TABLE ledger_template LIKE credit_ledger",
+		"CREATE TEMPORARY TABLE credit_ledger LIKE ledger_template",
+		// 让临时流水表拒绝金额为 7 的记录，用于验证事务回滚。
+		"ALTER TABLE credit_ledger ADD CHECK (amount <> 7)",
+		"INSERT INTO `user` (id, username, password_hash, `role`) VALUES (100, 'admin', '', 'admin'), (101, 'alice', '', 'user'), (102, 'bob', '', 'user')",
+		"INSERT INTO credit_account (user_id, balance) VALUES (100, 18446744073709551615), (101, 10), (102, 0)",
+	} {
+		if _, err := conn.ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := auth.NewTokens(rand.Text() + rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := tokens.Issue(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := tokens.Issue(101)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := testRequest(t, router.New(nil, db, tokens))
+	const path = "/admin/credits/grant"
+	const body = `{"user_id":101,"amount":100,"request_id":"A","operator_id":101}`
+	request("POST", path, body, "", 401)
+	request("POST", path, body, user, 403)
+	for _, invalid := range []string{
+		`{"amount":1,"request_id":"A"}`,
+		`{"user_id":101,"amount":0,"request_id":"A"}`,
+		`{"user_id":101,"amount":-1,"request_id":"A"}`,
+		`{"user_id":101,"amount":1.5,"request_id":"A"}`,
+		`{"user_id":101,"amount":1,"request_id":" "}`,
+		`{"user_id":101,"amount":1,"request_id":"` + strings.Repeat("a", 129) + `"}`,
+	} {
+		request("POST", path, invalid, admin, 400)
+	}
+	request("POST", path, `{"user_id":999,"amount":1,"request_id":"A"}`, admin, 404)
+	request("POST", path, `{"user_id":100,"amount":1,"request_id":"A"}`, admin, 409)
+
+	first := request("POST", path, body, admin, 200)
+	var grant repository.CreditGrant
+	if err := json.Unmarshal(first, &grant); err != nil {
+		t.Fatal(err)
+	}
+	if grant.ID == 0 || grant.OperatorID != 100 || grant.UserID != 101 || grant.Amount != 100 ||
+		grant.RequestID != "A" || grant.BalanceAfter != 110 || grant.CreatedAt.IsZero() {
+		t.Fatalf("unexpected grant: %+v", grant)
+	}
+	request("POST", path, `{"user_id":101,"amount":5,"request_id":"B"}`, admin, 200)
+	if retry := request("POST", path, body, admin, 200); string(retry) != string(first) {
+		t.Fatalf("retry did not return original grant: %s", retry)
+	}
+	request("POST", path, `{"user_id":101,"amount":99,"request_id":"A"}`, admin, 409)
+	request("POST", path, `{"user_id":102,"amount":100,"request_id":"A"}`, admin, 409)
+
+	request("POST", path, `{"user_id":101,"amount":7,"request_id":"C"}`, admin, 503)
+	if got := string(request("GET", "/credits/balance", "", user, 200)); got != `{"balance":115}` {
+		t.Fatalf("unexpected balance: %s", got)
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM credit_ledger").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("expected two successful grants, got %d", count)
+	}
+}
 
 func TestCreditMySQL(t *testing.T) {
 	db := testMySQL(t)

@@ -38,6 +38,19 @@ curl http://127.0.0.1:8080/user/me -H 'Authorization: Bearer <access_token>'
 
 每条流水包含 `id`、操作人 `operator_id`、变动值 `amount`、变动后余额 `balance_after` 和记账时间 `created_at`。正值表示发放，负值表示扣减。
 
+### 管理员发放积分
+
+```sh
+curl -i http://127.0.0.1:8080/admin/credits/grant \
+  -H 'Authorization: Bearer <admin_access_token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":2,"amount":100,"request_id":"grant-001"}'
+```
+
+`amount` 必须是正整数，`request_id` 去除首尾空白后为 1 到 128 个字符。操作人由登录身份确定。成功返回 200 和本次流水，包含目标 `user_id` 和 `request_id`。
+
+每次新发放使用新编号，超时重试沿用原编号。同一管理员用相同编号重试会返回原流水和当时的余额，修改用户或金额会返回 409。未登录返回 401，普通用户返回 403，目标账户不存在返回 404。
+
 ## 项目管理
 
 新库按顺序执行 [001 项目表](src/database/sql/001_create_code_project.sql)、[002 用户表](src/database/sql/002_create_user.sql)、[003 项目归属](src/database/sql/003_add_code_project_owner.sql)、[004 用户角色](src/database/sql/004_add_user_role.sql)、[005 积分账户与流水](src/database/sql/005_create_credits.sql)。003 和 004 各执行一次。已有项目数据的旧库需先为每个项目指定有效用户，再启用非空约束和外键。

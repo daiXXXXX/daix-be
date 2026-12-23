@@ -37,6 +37,9 @@ func New(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Eng
 	creditRoutes.GET("/balance", credits.Balance)
 	creditRoutes.GET("/ledger", credits.Ledger)
 
+	adminRoutes := accounts.Group("/admin", middleware.RequireLogin(tokens), middleware.RequireAdmin(users.Users))
+	adminRoutes.POST("/credits/grant", credits.Grant)
+
 	projects := service.ProjectService{Projects: repository.ProjectRepository{DB: db}}
 	projectRoutes := accounts.Group("/projects", middleware.RequireLogin(tokens))
 	projectRoutes.POST("", projects.Create)
