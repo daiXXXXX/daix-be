@@ -49,7 +49,8 @@ func New(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Eng
 	projectRoutes.DELETE("/:id", projects.Delete)
 
 	agent := service.NewAgentService(temporalClient)
-	agentRoutes := router.Group("/agent")
+	agent.Runs = credits.Credits
+	agentRoutes := accounts.Group("/agent", middleware.RequireLogin(tokens))
 	agentRoutes.POST("/runs", agent.StartRun)
 	agentRoutes.GET("/runs/:workflowID", agent.GetRun)
 	agentRoutes.GET("/streams/:runID", agent.StreamRun)

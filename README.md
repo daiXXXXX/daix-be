@@ -2,7 +2,7 @@
 
 ## 注册和登录
 
-在目标 MySQL 库依次执行 [002 用户表](src/database/sql/002_create_user.sql)、[004 用户角色](src/database/sql/004_add_user_role.sql) 和 [005 积分账户与流水](src/database/sql/005_create_credits.sql)。已完成角色迁移的库只需执行 005。配置根目录的 `MYSQL_DSN` 和 `JWT_SECRET`，然后执行 `go run ./src`。首次配置时用 `openssl rand -hex 32` 生成密钥，保存到本机 `.env` 的 `JWT_SECRET`。更换密钥会使旧令牌失效。
+在目标 MySQL 库依次执行 [002 用户表](src/database/sql/002_create_user.sql)、[004 用户角色](src/database/sql/004_add_user_role.sql)、[005 积分账户与流水](src/database/sql/005_create_credits.sql) 和 [006 Run 计费](src/database/sql/006_agent_run.sql)。已完成 005 的库只需执行一次 006。配置根目录的 `MYSQL_DSN` 和 `JWT_SECRET`，然后执行 `go run ./src`。首次配置时用 `openssl rand -hex 32` 生成密钥，保存到本机 `.env` 的 `JWT_SECRET`。更换密钥会使旧令牌失效。
 
 用户名长度为 1 到 64 个字符，忽略首尾空格和大小写。密码至少 8 个字符，最多 72 字节，服务端使用 bcrypt 存储哈希。
 
@@ -36,7 +36,7 @@ curl http://127.0.0.1:8080/user/me -H 'Authorization: Bearer <access_token>'
 | `GET /credits/balance` | 当前余额，例如 `{"balance":0}` |
 | `GET /credits/ledger` | 按 ID 降序返回最多 50 条流水，空列表返回 `[]`。下一页传入 `?before_id=上一页最后一条的ID` |
 
-每条流水包含 `id`、操作人 `operator_id`、变动值 `amount`、变动后余额 `balance_after` 和记账时间 `created_at`。正值表示发放，负值表示扣减。
+每条流水包含 `id`、类型 `type`、变动值 `amount`、变动后余额 `balance_after` 和记账时间 `created_at`。管理员发放（`grant`）记录 `operator_id`。Run 消费（`consume`）记录负数金额，操作管理员为空。
 
 ### 管理员发放积分
 
@@ -51,9 +51,13 @@ curl -i http://127.0.0.1:8080/admin/credits/grant \
 
 每次新发放使用新编号，超时重试沿用原编号。同一管理员用相同编号重试会返回原流水和当时的余额，修改用户或金额会返回 409。未登录返回 401，普通用户返回 403，目标账户不存在返回 404。
 
+### Agent Run 积分消耗
+
+`/agent` 路由需要 JWT。每次 `POST /agent/runs` 在启动 Temporal 工作流前扣 10 分。余额不足返回 402，不启动任务。扣款和写入消费流水在同一事务内完成，流水的 `request_id` 为工作流 ID。启动或执行失败暂不退款，重新提交会再次计费。
+
 ## 项目管理
 
-新库按顺序执行 [001 项目表](src/database/sql/001_create_code_project.sql)、[002 用户表](src/database/sql/002_create_user.sql)、[003 项目归属](src/database/sql/003_add_code_project_owner.sql)、[004 用户角色](src/database/sql/004_add_user_role.sql)、[005 积分账户与流水](src/database/sql/005_create_credits.sql)。003 和 004 各执行一次。已有项目数据的旧库需先为每个项目指定有效用户，再启用非空约束和外键。
+新库按顺序执行 [001 项目表](src/database/sql/001_create_code_project.sql)、[002 用户表](src/database/sql/002_create_user.sql)、[003 项目归属](src/database/sql/003_add_code_project_owner.sql)、[004 用户角色](src/database/sql/004_add_user_role.sql)、[005 积分账户与流水](src/database/sql/005_create_credits.sql)、[006 Run 计费](src/database/sql/006_agent_run.sql)。003、004 和 006 各执行一次。已有项目数据的旧库需先为每个项目指定有效用户，再启用非空约束和外键。
 
 以下接口都使用 `Authorization: Bearer <access_token>`。服务端从 JWT 确定项目归属，访问其他用户的项目和访问不存在的项目均返回 404。
 

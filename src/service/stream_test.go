@@ -12,13 +12,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"daix-be/src/middleware"
 	"daix-be/src/router"
+	"daix-be/src/service"
 
+	"github.com/gin-gonic/gin"
 	"go.temporal.io/sdk/client"
 )
 
@@ -27,16 +31,34 @@ type streamClient struct {
 	run *testRun
 }
 
-func (c streamClient) ExecuteWorkflow(context.Context, client.StartWorkflowOptions, any, ...any) (client.WorkflowRun, error) {
+func (c streamClient) ExecuteWorkflow(_ context.Context, options client.StartWorkflowOptions, _ any, _ ...any) (client.WorkflowRun, error) {
+	c.run.workflowID = options.ID
 	return c.run, nil
+}
+
+type streamStore struct{}
+
+func (streamStore) ChargeRun(context.Context, string, uint64) error     { return nil }
+func (streamStore) CheckRunOwner(context.Context, string, uint64) error { return nil }
+
+func streamHandler(run *testRun) *gin.Engine {
+	agent := service.NewAgentService(streamClient{run: run})
+	agent.Runs = streamStore{}
+	handler := gin.New()
+	handler.Use(func(c *gin.Context) { c.Set(middleware.UserIDKey, uint64(101)) })
+	handler.POST("/agent/runs", agent.StartRun)
+	handler.GET("/agent/streams/:runID", agent.StreamRun)
+	handler.POST("/internal/agent/runs/:runID/chunks", middleware.RequireAgentCallback(os.Getenv("AGENT_CALLBACK_TOKEN")), agent.ReceiveChunk)
+	return handler
 }
 
 type testRun struct {
 	client.WorkflowRun
-	finish chan error
+	workflowID string
+	finish     chan error
 }
 
-func (r *testRun) GetID() string    { return "workflow-1" }
+func (r *testRun) GetID() string    { return r.workflowID }
 func (r *testRun) GetRunID() string { return "run-1" }
 func (r *testRun) Get(ctx context.Context, dest any) error {
 	select {
@@ -58,7 +80,7 @@ func TestStreamRun(t *testing.T) {
 	t.Setenv("AGENT_CALLBACK_TOKEN", hex.EncodeToString(key))
 	run := &testRun{finish: make(chan error, 1)}
 	defer close(run.finish)
-	handler := router.New(streamClient{run: run}, nil, nil)
+	handler := streamHandler(run)
 	call := testRequest(t, handler)
 	const callback = "/internal/agent/runs/run-1/chunks"
 	const stream = "/agent/streams/run-1"
@@ -153,7 +175,7 @@ func TestCallbackNotConfigured(t *testing.T) {
 func TestStreamRunFailure(t *testing.T) {
 	run := &testRun{finish: make(chan error, 1)}
 	run.finish <- errors.New("internal failure")
-	handler := router.New(streamClient{run: run}, nil, nil)
+	handler := streamHandler(run)
 	call := testRequest(t, handler)
 	call("POST", "/agent/runs", `{"prompt":"你好"}`, "", 202)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)

@@ -2,11 +2,12 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
 	"log"
 	"net/http"
 	"sync"
 	"time"
+
+	"daix-be/src/middleware"
 
 	"github.com/gin-gonic/gin"
 	"go.temporal.io/sdk/client"
@@ -14,6 +15,7 @@ import (
 
 // 每个订阅者用独立游标读取只追加的分片，慢连接不会阻塞 Worker 回调。
 type runStream struct {
+	userID     uint64
 	mu         sync.Mutex
 	changed    chan struct{}
 	registered bool
@@ -49,9 +51,12 @@ func (s *AgentService) expireOrphan(id string, stream *runStream) {
 	}
 }
 
-func (s *AgentService) startStreamingRun(ctx context.Context, input any) (client.WorkflowRun, error) {
+func (s *AgentService) startStreamingRun(workflowID string, userID uint64, input any) (client.WorkflowRun, error) {
+	// 预扣已提交，浏览器断开不能取消向 Temporal 提交任务。
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	run, err := s.temporalClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-		ID:        "agent-" + rand.Text(),
+		ID:        workflowID,
 		TaskQueue: "daix-agent",
 	}, "Agent_Workflow", input)
 	if err != nil {
@@ -59,6 +64,7 @@ func (s *AgentService) startStreamingRun(ctx context.Context, input any) (client
 	}
 	id := run.GetRunID()
 	stream := s.lockStream(id)
+	stream.userID = userID
 	stream.registered = true
 	stream.mu.Unlock()
 	go func() {
@@ -96,7 +102,7 @@ func (s *AgentService) StreamRun(c *gin.Context) {
 	}
 	stream := value.(*runStream)
 	stream.mu.Lock()
-	registered := stream.registered
+	registered := stream.registered && stream.userID == c.GetUint64(middleware.UserIDKey)
 	stream.mu.Unlock()
 	if !registered {
 		c.JSON(http.StatusNotFound, gin.H{"error": "agent stream not found"})

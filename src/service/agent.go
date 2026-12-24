@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"log"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"daix-be/src/middleware"
+	"daix-be/src/repository"
 
 	"github.com/gin-gonic/gin"
 	enumspb "go.temporal.io/api/enums/v1"
@@ -23,10 +27,11 @@ type chatMessage struct {
 }
 
 type agentSession struct {
+	userID uint64
 	// 互斥锁
-	mu       sync.Mutex
+	mu sync.Mutex
 	// 当前 session 的历史消息
-	history  []chatMessage
+	history []chatMessage
 	// 上一轮 run
 	previous client.WorkflowRun
 	prompt   string
@@ -45,7 +50,14 @@ type agentRunResponse struct {
 	Result     *string `json:"result,omitempty"`
 }
 
+// 承接 credits 的一些方法
+type runStore interface {
+	ChargeRun(context.Context, string, uint64) error
+	CheckRunOwner(context.Context, string, uint64) error
+}
+
 type AgentService struct {
+	Runs           runStore
 	sessions       sync.Map // session ID -> *agentSession
 	streams        sync.Map // 运行 ID 对应的消息流
 	temporalClient client.Client
@@ -69,13 +81,14 @@ func (s *AgentService) StartRun(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 
+	userID := c.GetUint64(middleware.UserIDKey)
 	sessionID := request.SessionID
-	session := &agentSession{}
+	session := &agentSession{userID: userID}
 	if sessionID == "" {
 		sessionID = rand.Text()
 	} else {
 		stored, ok := s.sessions.Load(sessionID)
-		if !ok {
+		if !ok || stored.(*agentSession).userID != userID {
 			c.JSON(http.StatusNotFound, gin.H{"error": "agent session not found"})
 			return
 		}
@@ -120,10 +133,19 @@ func (s *AgentService) StartRun(c *gin.Context) {
 		Prompt  string        `json:"prompt"`
 		History []chatMessage `json:"history,omitempty"`
 	}{request.Prompt, session.history}
-	run, err := s.startStreamingRun(ctx, input)
+	workflowID := "agent-" + rand.Text()
+	if err := s.Runs.ChargeRun(ctx, workflowID, userID); err != nil {
+		if errors.Is(err, repository.ErrInsufficientCredits) {
+			c.JSON(http.StatusPaymentRequired, gin.H{"error": "insufficient credits"})
+			return
+		}
+		creditError(c, err)
+		return
+	}
+	run, err := s.startStreamingRun(workflowID, userID, input)
 	if err != nil {
 		log.Printf("start agent workflow: %v", err)
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "unable to start agent workflow"})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "unable to start agent workflow", "workflow_id": workflowID})
 		return
 	}
 
@@ -145,6 +167,16 @@ func (s *AgentService) GetRun(c *gin.Context) {
 	workflowID := c.Param("workflowID")
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
+
+	userID := c.GetUint64(middleware.UserIDKey)
+	if err := s.Runs.CheckRunOwner(ctx, workflowID, userID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "agent workflow not found"})
+			return
+		}
+		creditError(c, err)
+		return
+	}
 
 	description, err := s.temporalClient.DescribeWorkflow(ctx, workflowID, "")
 	if err != nil {

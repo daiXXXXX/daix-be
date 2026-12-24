@@ -12,6 +12,7 @@ import (
 
 var (
 	ErrCreditRequestConflict = errors.New("request_id already used for a different credit operation")
+	ErrInsufficientCredits   = errors.New("insufficient credits")
 	ErrCreditOverflow        = errors.New("credit balance limit exceeded")
 )
 
@@ -21,7 +22,8 @@ type CreditRepository struct {
 
 type CreditEntry struct {
 	ID           uint64    `json:"id"`
-	OperatorID   uint64    `json:"operator_id"`
+	OperatorID   uint64    `json:"operator_id,omitempty"`
+	Type         string    `json:"type"`
 	Amount       int64     `json:"amount"`
 	BalanceAfter uint64    `json:"balance_after"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -53,7 +55,7 @@ func (r CreditRepository) Grant(ctx context.Context, userID, operatorID uint64, 
 
 	// 幂等
 	const findGrant = "SELECT id, user_id, amount, balance_after, created_at FROM credit_ledger WHERE operator_id = ? AND request_id = ?"
-	grant := CreditGrant{CreditEntry: CreditEntry{OperatorID: operatorID}, RequestID: requestID}
+	grant := CreditGrant{CreditEntry: CreditEntry{OperatorID: operatorID, Type: "grant"}, RequestID: requestID}
 	row := tx.QueryRowContext(ctx, findGrant, operatorID, requestID)
 	err = row.Scan(&grant.ID, &grant.UserID, &grant.Amount, &grant.BalanceAfter, &grant.CreatedAt)
 	if err == nil {
@@ -98,7 +100,7 @@ func (r CreditRepository) Balance(ctx context.Context, userID uint64) (uint64, e
 }
 
 func (r CreditRepository) Ledger(ctx context.Context, userID, beforeID uint64) ([]CreditEntry, error) {
-	query := "SELECT id, operator_id, amount, balance_after, created_at FROM credit_ledger WHERE user_id = ?"
+	query := "SELECT id, COALESCE(operator_id, 0), entry_type, amount, balance_after, created_at FROM credit_ledger WHERE user_id = ?"
 	args := []any{userID}
 	if beforeID != 0 {
 		query += " AND id < ?"
@@ -113,10 +115,46 @@ func (r CreditRepository) Ledger(ctx context.Context, userID, beforeID uint64) (
 	entries := []CreditEntry{}
 	for rows.Next() {
 		var entry CreditEntry
-		if err := rows.Scan(&entry.ID, &entry.OperatorID, &entry.Amount, &entry.BalanceAfter, &entry.CreatedAt); err != nil {
+		if err := rows.Scan(&entry.ID, &entry.OperatorID, &entry.Type, &entry.Amount, &entry.BalanceAfter, &entry.CreatedAt); err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
+}
+
+// run 扣费
+func (r CreditRepository) ChargeRun(ctx context.Context, workflowID string, userID uint64) error {
+	const cost = 10
+	tx, err := r.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// 余额检查与扣款由同一条更新完成，并发请求不能透支。
+	result, err := tx.ExecContext(ctx, "UPDATE credit_account SET balance = balance - ? WHERE user_id = ? AND balance >= ?", cost, userID, cost)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrInsufficientCredits
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO credit_ledger (user_id, request_id, entry_type, amount, balance_after)
+		SELECT user_id, ?, 'consume', ?, balance FROM credit_account WHERE user_id = ?`, workflowID, -cost, userID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r CreditRepository) CheckRunOwner(ctx context.Context, workflowID string, userID uint64) error {
+	var id uint64
+	return r.DB.QueryRowContext(ctx,
+		"SELECT id FROM credit_ledger WHERE user_id = ? AND request_id = ? AND entry_type = 'consume' LIMIT 1",
+		userID, workflowID).Scan(&id)
 }
