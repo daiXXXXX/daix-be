@@ -13,6 +13,8 @@ import (
 	"go.temporal.io/sdk/client"
 )
 
+const runTimeout = 24 * time.Hour
+
 // 每个订阅者用独立游标读取只追加的分片，慢连接不会阻塞 Worker 回调。
 type runStream struct {
 	userID     uint64
@@ -56,20 +58,26 @@ func (s *AgentService) startStreamingRun(workflowID string, userID uint64, input
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	run, err := s.temporalClient.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-		ID:        workflowID,
-		TaskQueue: "daix-agent",
+		ID:                       workflowID,
+		TaskQueue:                "daix-agent",
+		WorkflowExecutionTimeout: runTimeout,
 	}, "Agent_Workflow", input)
 	if err != nil {
+		if startRejected(err) {
+			s.recordRun(workflowID, "", "rejected")
+		}
 		return nil, err
 	}
 	id := run.GetRunID()
+	s.recordRun(workflowID, id, "running")
 	stream := s.lockStream(id)
 	stream.userID = userID
 	stream.registered = true
 	stream.mu.Unlock()
 	go func() {
 		// 独立于提交请求和浏览器连接，只等待一次 Temporal 最终结果。
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		// 给 Temporal 留出传递超时终态的时间。本地超时本身不触发退款。
+		ctx, cancel := context.WithTimeout(context.Background(), runTimeout+time.Minute)
 		defer cancel()
 		var reply struct {
 			Result string `json:"result"`
@@ -78,6 +86,9 @@ func (s *AgentService) startStreamingRun(workflowID string, userID uint64, input
 		err := run.Get(ctx, &reply)
 		if err != nil {
 			log.Printf("wait for agent workflow run %s: %v", id, err)
+			s.checkRun(context.Background(), workflowID, id)
+		} else {
+			s.recordRun(workflowID, id, "completed")
 		}
 		stream.mu.Lock()
 		if err == nil {

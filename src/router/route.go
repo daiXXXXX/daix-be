@@ -25,6 +25,7 @@ func New(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Eng
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "authentication not configured"})
 		}
 	})
+	// auth 相关
 	users := service.UserService{Users: repository.UserRepository{DB: db}, Tokens: tokens}
 	authRoutes := accounts.Group("/auth")
 	authRoutes.POST("/register", users.Register)
@@ -32,14 +33,17 @@ func New(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Eng
 	userRoutes := accounts.Group("/user", middleware.RequireLogin(tokens))
 	userRoutes.GET("/me", users.Me)
 
+	// 计费
 	credits := service.CreditService{Credits: repository.CreditRepository{DB: db}}
 	creditRoutes := accounts.Group("/credits", middleware.RequireLogin(tokens))
 	creditRoutes.GET("/balance", credits.Balance)
 	creditRoutes.GET("/ledger", credits.Ledger)
 
+	// admin
 	adminRoutes := accounts.Group("/admin", middleware.RequireLogin(tokens), middleware.RequireAdmin(users.Users))
 	adminRoutes.POST("/credits/grant", credits.Grant)
 
+	// projects
 	projects := service.ProjectService{Projects: repository.ProjectRepository{DB: db}}
 	projectRoutes := accounts.Group("/projects", middleware.RequireLogin(tokens))
 	projectRoutes.POST("", projects.Create)
@@ -48,6 +52,7 @@ func New(temporalClient client.Client, db *sql.DB, tokens *auth.Tokens) *gin.Eng
 	projectRoutes.PUT("/:id", projects.Update)
 	projectRoutes.DELETE("/:id", projects.Delete)
 
+	// worker
 	agent := service.NewAgentService(temporalClient)
 	agent.Runs = credits.Credits
 	agentRoutes := accounts.Group("/agent", middleware.RequireLogin(tokens))

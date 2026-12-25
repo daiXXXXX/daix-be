@@ -52,3 +52,27 @@ func testRequest(t *testing.T, router http.Handler) func(string, string, string,
 		return w.Body.Bytes()
 	}
 }
+
+func setupRunTables(t *testing.T, db *sql.DB) {
+	t.Helper()
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		"CREATE TEMPORARY TABLE tmp_account LIKE credit_account",
+		"CREATE TEMPORARY TABLE credit_account LIKE tmp_account",
+		"CREATE TEMPORARY TABLE tmp_ledger LIKE credit_ledger",
+		"CREATE TEMPORARY TABLE credit_ledger LIKE tmp_ledger",
+		"CREATE TEMPORARY TABLE tmp_run LIKE agent_run",
+		"CREATE TEMPORARY TABLE agent_run LIKE tmp_run",
+		"INSERT INTO credit_account (user_id, balance) VALUES (101, 10), (102, 9)",
+	} {
+		if _, err := conn.ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

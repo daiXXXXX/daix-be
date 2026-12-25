@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 
 	"daix-be/src/auth"
 	"daix-be/src/database"
+	"daix-be/src/repository"
 	"daix-be/src/router"
+	"daix-be/src/service"
 
 	"github.com/joho/godotenv"
 	"go.temporal.io/sdk/client"
@@ -47,6 +50,12 @@ func run() error {
 		return err
 	}
 	defer temporalClient.Close()
+
+	if db != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go service.ReconcileRefunds(ctx, temporalClient, repository.CreditRepository{DB: db})
+	}
 
 	return router.New(temporalClient, db, tokens).Run("127.0.0.1:8080")
 }

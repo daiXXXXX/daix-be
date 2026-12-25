@@ -54,6 +54,7 @@ type agentRunResponse struct {
 type runStore interface {
 	ChargeRun(context.Context, string, uint64) error
 	CheckRunOwner(context.Context, string, uint64) error
+	SetRunStatus(context.Context, string, string, string) error
 }
 
 type AgentService struct {

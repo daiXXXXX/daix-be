@@ -144,9 +144,17 @@ func (r CreditRepository) ChargeRun(ctx context.Context, workflowID string, user
 	if n == 0 {
 		return ErrInsufficientCredits
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO credit_ledger (user_id, request_id, entry_type, amount, balance_after)
+	result, err = tx.ExecContext(ctx, `INSERT INTO credit_ledger (user_id, request_id, entry_type, amount, balance_after)
 		SELECT user_id, ?, 'consume', ?, balance FROM credit_account WHERE user_id = ?`, workflowID, -cost, userID)
 	if err != nil {
+		return err
+	}
+	// 扣款时一起注册退款任务，注册失败则扣款也回滚。
+	debitID, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO agent_run (workflow_id, user_id, debit_id, status) VALUES (?, ?, ?, 'starting')", workflowID, userID, debitID); err != nil {
 		return err
 	}
 	return tx.Commit()

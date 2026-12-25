@@ -23,26 +23,42 @@ import (
 	"daix-be/src/service"
 
 	"github.com/gin-gonic/gin"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 )
 
 type streamClient struct {
 	client.Client
-	run *testRun
+	run      *testRun
+	status   enumspb.WorkflowExecutionStatus
+	startErr error
 }
 
 func (c streamClient) ExecuteWorkflow(_ context.Context, options client.StartWorkflowOptions, _ any, _ ...any) (client.WorkflowRun, error) {
 	c.run.workflowID = options.ID
+	c.run.timeout = options.WorkflowExecutionTimeout
+	if c.startErr != nil {
+		return nil, c.startErr
+	}
 	return c.run, nil
+}
+
+func (c streamClient) DescribeWorkflow(_ context.Context, workflowID, runID string) (*client.WorkflowExecutionDescription, error) {
+	desc := &client.WorkflowExecutionDescription{}
+	desc.Status = c.status
+	desc.WorkflowExecution.ID = workflowID
+	desc.WorkflowExecution.RunID = runID
+	return desc, nil
 }
 
 type streamStore struct{}
 
-func (streamStore) ChargeRun(context.Context, string, uint64) error     { return nil }
-func (streamStore) CheckRunOwner(context.Context, string, uint64) error { return nil }
+func (streamStore) ChargeRun(context.Context, string, uint64) error            { return nil }
+func (streamStore) CheckRunOwner(context.Context, string, uint64) error        { return nil }
+func (streamStore) SetRunStatus(context.Context, string, string, string) error { return nil }
 
 func streamHandler(run *testRun) *gin.Engine {
-	agent := service.NewAgentService(streamClient{run: run})
+	agent := service.NewAgentService(streamClient{run: run, status: enumspb.WORKFLOW_EXECUTION_STATUS_FAILED})
 	agent.Runs = streamStore{}
 	handler := gin.New()
 	handler.Use(func(c *gin.Context) { c.Set(middleware.UserIDKey, uint64(101)) })
@@ -55,6 +71,7 @@ func streamHandler(run *testRun) *gin.Engine {
 type testRun struct {
 	client.WorkflowRun
 	workflowID string
+	timeout    time.Duration
 	finish     chan error
 }
 
@@ -113,6 +130,9 @@ func TestStreamRun(t *testing.T) {
 	// 首块早于 Go 注册到达，注册前不允许订阅，注册后仍能回放。
 	call("GET", stream, "", "", 404)
 	call("POST", "/agent/runs", `{"prompt":"你好"}`, "", 202)
+	if run.timeout != 24*time.Hour {
+		t.Fatalf("workflow timeout = %v", run.timeout)
+	}
 	post("/internal/agent/runs/other/chunks", first, first, now, 204)
 	call("GET", "/agent/streams/other", "", "", 404)
 

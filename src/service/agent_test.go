@@ -11,24 +11,7 @@ import (
 
 func TestRunBillingMySQL(t *testing.T) {
 	db := testMySQL(t)
-	conn, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, statement := range []string{
-		"CREATE TEMPORARY TABLE tmp_account LIKE credit_account",
-		"CREATE TEMPORARY TABLE credit_account LIKE tmp_account",
-		"CREATE TEMPORARY TABLE tmp_ledger LIKE credit_ledger",
-		"CREATE TEMPORARY TABLE credit_ledger LIKE tmp_ledger",
-		"INSERT INTO credit_account (user_id, balance) VALUES (101, 10), (102, 9)",
-	} {
-		if _, err := conn.ExecContext(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := conn.Close(); err != nil {
-		t.Fatal(err)
-	}
+	setupRunTables(t, db)
 	tokens, err := auth.NewTokens(rand.Text() + rand.Text())
 	if err != nil {
 		t.Fatal(err)
@@ -63,5 +46,14 @@ func TestRunBillingMySQL(t *testing.T) {
 	entries, err := credits.Ledger(t.Context(), 101, 0)
 	if err != nil || len(entries) != 1 || entries[0].Type != "consume" || entries[0].Amount != -10 || entries[0].BalanceAfter != 0 {
 		t.Fatalf("unexpected ledger: %+v, %v", entries, err)
+	}
+	tasks, err := credits.PendingRefunds(t.Context(), "")
+	if err != nil || len(tasks) != 1 || tasks[0].WorkflowID != run.workflowID || tasks[0].Status != "running" {
+		t.Fatalf("unexpected refund tasks: %+v, %v", tasks, err)
+	}
+	run.finish <- nil
+	request("GET", "/agent/streams/run-1", "", owner, 200)
+	if tasks, err := credits.PendingRefunds(t.Context(), ""); err != nil || len(tasks) != 0 {
+		t.Fatalf("completed run still pending: %+v, %v", tasks, err)
 	}
 }
